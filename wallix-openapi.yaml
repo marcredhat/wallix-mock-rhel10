@@ -1,0 +1,358 @@
+openapi: 3.0.3
+info:
+  title: Wallix-Bastion
+  version: v3.12
+  description: >
+    Subset of the WALLIX Bastion REST API (v3.12 LTS style) used by the
+    SentinelOne joint security workflows. Based on the public Wallix Bastion
+    REST API samples (github.com/wallix/wbrest_samples), the Wallix Terraform
+    provider, and the Cortex XSOAR Wallix Bastion integration. Field names
+    follow the conventions used by those public artifacts; verify exact
+    schemas against your Bastion version before production use.
+
+servers:
+  - url: https://{bastion}/api/v3.12
+    variables:
+      bastion: { default: bastion.example.com }
+
+security:
+  - BasicAuth: []
+  - ApiToken:  []
+
+components:
+  securitySchemes:
+    BasicAuth:
+      type: http
+      scheme: basic
+    ApiToken:
+      type: apiKey
+      in: header
+      name: X-Auth-Token
+
+  schemas:
+    Version:
+      type: object
+      additionalProperties: true
+
+    Session:
+      type: object
+      additionalProperties: true
+      properties:
+        id:            { type: string, example: "sess-9f2a" }
+        type:          { type: string, example: "primary" }
+        user_name:     { type: string, example: "alice" }
+        account_name:  { type: string, example: "root@db-prod-01" }
+        target_host:   { type: string, example: "db-prod-01.corp" }
+        target_ip:     { type: string, example: "10.0.0.42" }
+        protocol:      { type: string, example: "SSH" }
+        client_ip:     { type: string, example: "192.0.2.10" }
+        start:         { type: string, format: date-time, example: "2026-05-13T22:05:00Z" }
+        state:         { type: string, example: "active" }
+        recording_url: { type: string, example: "/api/v3.12/sessionrecordings/rec-9f2a" }
+
+    SessionList:
+      type: array
+      items: { $ref: '#/components/schemas/Session' }
+
+    SessionRecording:
+      type: object
+      additionalProperties: true
+      properties:
+        id:           { type: string, example: "rec-9f2a" }
+        session_id:   { type: string, example: "sess-9f2a" }
+        user_name:    { type: string, example: "alice" }
+        target_host:  { type: string, example: "db-prod-01.corp" }
+        duration_s:   { type: integer, example: 412 }
+        created_at:   { type: string, format: date-time, example: "2026-05-13T22:11:50Z" }
+        download_url: { type: string, example: "/api/v3.12/sessionrecordings/rec-9f2a/file" }
+
+    TargetAccount:
+      type: object
+      additionalProperties: true
+      properties:
+        id:             { type: string, example: "ta-1001" }
+        account_name:   { type: string, example: "root" }
+        domain:         { type: string, example: "linux-prod" }
+        device:         { type: string, example: "db-prod-01.corp" }
+        application:    { type: string, example: "" }
+        authorized_users: { type: array, items: { type: string }, example: ["alice", "bob"] }
+        last_rotation:  { type: string, format: date-time, example: "2026-04-30T09:00:00Z" }
+
+    PasswordChangeRequest:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items: { type: string }
+          example: ["ta-1001", "ta-1002"]
+        reason: { type: string, example: "SentinelOne malicious verdict on owner user" }
+
+    PasswordChangeResponse:
+      type: object
+      additionalProperties: true
+
+    UserUpdate:
+      type: object
+      additionalProperties: true
+      properties:
+        is_locked: { type: boolean, example: true }
+        comment:   { type: string, example: "Locked by S1 Hyperautomation" }
+
+    GenericObject:
+      type: object
+      additionalProperties: true
+
+paths:
+  /version:
+    get:
+      operationId: getVersion
+      summary: Bastion build/version info
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Version' }
+              examples:
+                default:
+                  value:
+                    version: "3.12.4"
+                    build:   "2026.04.02"
+                    api:     "v3.12"
+
+  /sessions:
+    get:
+      operationId: listSessions
+      summary: List active/recent privileged sessions
+      x-microcks-operation:
+        dispatcher: FALLBACK
+        dispatcherRules: |-
+          {
+            "dispatcher": "QUERY_ARGS",
+            "dispatcherRules": "user_name && device",
+            "fallback": "default"
+          }
+      parameters:
+        - { name: user_name, in: query, schema: { type: string }, description: "Filter by Bastion user (the privileged human)" }
+        - { name: device,    in: query, schema: { type: string }, description: "Filter by target device hostname/IP" }
+        - { name: state,     in: query, schema: { type: string, enum: [active, closed, all], default: active } }
+        - { name: limit,     in: query, schema: { type: integer, default: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+              examples:
+                default:
+                  value:
+                    - id: "sess-9f2a"
+                      type: "primary"
+                      user_name: "alice"
+                      account_name: "root@db-prod-01"
+                      target_host: "db-prod-01.corp"
+                      target_ip: "10.0.0.42"
+                      protocol: "SSH"
+                      client_ip: "192.0.2.10"
+                      start: "2026-05-13T22:05:00Z"
+                      state: "active"
+                      recording_url: "/api/v3.12/sessionrecordings/rec-9f2a"
+                    - id: "sess-9f2b"
+                      type: "primary"
+                      user_name: "alice"
+                      account_name: "admin@win-srv-07"
+                      target_host: "win-srv-07.corp"
+                      target_ip: "10.0.0.55"
+                      protocol: "RDP"
+                      client_ip: "192.0.2.10"
+                      start: "2026-05-13T21:40:00Z"
+                      state: "active"
+                      recording_url: "/api/v3.12/sessionrecordings/rec-9f2b"
+
+  /sessions/{session_id}:
+    parameters:
+      - { name: session_id, in: path, required: true, schema: { type: string, example: "sess-9f2a" } }
+    get:
+      operationId: getSession
+      summary: Get session details
+      x-microcks-operation:
+        dispatcher: FALLBACK
+        dispatcherRules: |-
+          { "dispatcher": "URI_PARTS", "dispatcherRules": "session_id", "fallback": "default" }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              examples:
+                default:
+                  value:
+                    id: "sess-9f2a"
+                    type: "primary"
+                    user_name: "alice"
+                    account_name: "root@db-prod-01"
+                    target_host: "db-prod-01.corp"
+                    target_ip: "10.0.0.42"
+                    protocol: "SSH"
+                    client_ip: "192.0.2.10"
+                    start: "2026-05-13T22:05:00Z"
+                    state: "active"
+                    recording_url: "/api/v3.12/sessionrecordings/rec-9f2a"
+    delete:
+      operationId: terminateSession
+      summary: Terminate a privileged session
+      x-microcks-operation:
+        dispatcher: FALLBACK
+        dispatcherRules: |-
+          { "dispatcher": "URI_PARTS", "dispatcherRules": "session_id", "fallback": "default" }
+      responses:
+        '200':
+          description: Terminated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenericObject' }
+              examples:
+                default:
+                  value: { status: "terminated", session_id: "sess-9f2a" }
+        '204':
+          description: Terminated (no content)
+
+  /sessionrecordings:
+    get:
+      operationId: listSessionRecordings
+      summary: List session recordings
+      x-microcks-operation:
+        dispatcher: FALLBACK
+        dispatcherRules: |-
+          {
+            "dispatcher": "QUERY_ARGS",
+            "dispatcherRules": "user_name && device",
+            "fallback": "default"
+          }
+      parameters:
+        - { name: user_name, in: query, schema: { type: string } }
+        - { name: device,    in: query, schema: { type: string } }
+        - { name: limit,     in: query, schema: { type: integer, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SessionRecording' }
+              examples:
+                default:
+                  value:
+                    - id: "rec-9f2a"
+                      session_id: "sess-9f2a"
+                      user_name: "alice"
+                      target_host: "db-prod-01.corp"
+                      duration_s: 412
+                      created_at: "2026-05-13T22:11:50Z"
+                      download_url: "/api/v3.12/sessionrecordings/rec-9f2a/file"
+
+  /targetaccounts:
+    get:
+      operationId: listTargetAccounts
+      summary: List target accounts (optionally filtered by authorized user or device)
+      x-microcks-operation:
+        dispatcher: FALLBACK
+        dispatcherRules: |-
+          {
+            "dispatcher": "QUERY_ARGS",
+            "dispatcherRules": "user_name && device",
+            "fallback": "default"
+          }
+      parameters:
+        - { name: user_name, in: query, schema: { type: string } }
+        - { name: device,    in: query, schema: { type: string } }
+        - { name: limit,     in: query, schema: { type: integer, default: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TargetAccount' }
+              examples:
+                default:
+                  value:
+                    - id: "ta-1001"
+                      account_name: "root"
+                      domain: "linux-prod"
+                      device: "db-prod-01.corp"
+                      authorized_users: ["alice", "bob"]
+                      last_rotation: "2026-04-30T09:00:00Z"
+                    - id: "ta-1002"
+                      account_name: "admin"
+                      domain: "windows-prod"
+                      device: "win-srv-07.corp"
+                      authorized_users: ["alice"]
+                      last_rotation: "2026-04-30T09:00:00Z"
+
+  /passwordchanges:
+    post:
+      operationId: requestPasswordChange
+      summary: Trigger credential rotation on one or more target accounts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChangeRequest' }
+            examples:
+              default:
+                value:
+                  accounts: ["ta-1001", "ta-1002"]
+                  reason: "SentinelOne malicious verdict on owner user"
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordChangeResponse' }
+              examples:
+                default:
+                  value:
+                    status: "accepted"
+                    job_id: "pwc-7710"
+                    accounts: ["ta-1001", "ta-1002"]
+                    estimated_completion: "2026-05-13T22:13:00Z"
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordChangeResponse' }
+
+  /users/{user_name}:
+    parameters:
+      - { name: user_name, in: path, required: true, schema: { type: string, example: "alice" } }
+    put:
+      operationId: updateUser
+      summary: Update a Bastion user (used to lock/unlock the user)
+      x-microcks-operation:
+        dispatcher: FALLBACK
+        dispatcherRules: |-
+          { "dispatcher": "URI_PARTS", "dispatcherRules": "user_name", "fallback": "default" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserUpdate' }
+            examples:
+              default:
+                value:
+                  is_locked: true
+                  comment: "Locked by S1 Hyperautomation"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenericObject' }
+              examples:
+                default:
+                  value: { user_name: "alice", is_locked: true, status: "updated" }
